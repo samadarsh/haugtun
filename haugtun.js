@@ -17,98 +17,121 @@ document.addEventListener('DOMContentLoaded', () => {
     const submitButton = document.querySelector('[data-submit-button]');
     const feedback = document.querySelector('[data-form-feedback]');
 
+    /* ---------- Mobile navigation ---------- */
     if (siteHeader && navToggle) {
+        const toggleIcon = navToggle.querySelector('use');
+
         const setMenuState = (isOpen) => {
             siteHeader.classList.toggle('is-open', isOpen);
             navToggle.setAttribute('aria-expanded', String(isOpen));
             navToggle.setAttribute('aria-label', isOpen ? 'Close navigation menu' : 'Open navigation menu');
+            if (toggleIcon) toggleIcon.setAttribute('href', isOpen ? '#i-x' : '#i-menu');
         };
 
         navToggle.addEventListener('click', () => {
-            const isOpen = navToggle.getAttribute('aria-expanded') === 'true';
-            setMenuState(!isOpen);
+            setMenuState(navToggle.getAttribute('aria-expanded') !== 'true');
         });
 
-        menuLinks.forEach((link) => {
-            link.addEventListener('click', () => setMenuState(false));
-        });
+        menuLinks.forEach((link) => link.addEventListener('click', () => setMenuState(false)));
 
         document.addEventListener('click', (event) => {
-            if (!siteHeader.classList.contains('is-open')) return;
-
-            if (!siteHeader.contains(event.target)) {
+            if (siteHeader.classList.contains('is-open') && !siteHeader.contains(event.target)) {
                 setMenuState(false);
             }
         });
 
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && siteHeader.classList.contains('is-open')) {
                 setMenuState(false);
+                navToggle.focus();
             }
         });
     }
 
-    const scrollSpyObserver = new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-            if (!entry.isIntersecting) return;
-            const id = entry.target.getAttribute('id');
-            navLinks.forEach((link) => link.classList.remove('active'));
-            const activeLink = document.querySelector(`.page-nav .nav-link[href="#${id}"]`);
-            if (activeLink) activeLink.classList.add('active');
-        });
-    }, {
-        rootMargin: '-20% 0px -60% 0px',
-        threshold: 0
-    });
+    /* ---------- Active section highlight ---------- */
+    if ('IntersectionObserver' in window) {
+        const scrollSpyObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                if (!entry.isIntersecting) return;
+                const id = entry.target.getAttribute('id');
+                navLinks.forEach((link) => {
+                    const isActive = link.getAttribute('href') === `#${id}`;
+                    link.classList.toggle('active', isActive);
+                    if (isActive) link.setAttribute('aria-current', 'true');
+                    else link.removeAttribute('aria-current');
+                });
+            });
+        }, { rootMargin: '-20% 0px -60% 0px', threshold: 0 });
 
-    sections.forEach((section) => {
-        scrollSpyObserver.observe(section);
-    });
+        sections.forEach((section) => scrollSpyObserver.observe(section));
+    }
 
+    /* ---------- Card lightbox ---------- */
     if (viewer && lightbox) {
+        const closeButton = lightbox.querySelector('.lightbox-close');
+
         const openLightbox = () => {
             lightbox.hidden = false;
             document.body.classList.add('lightbox-open');
+            if (closeButton) closeButton.focus();
         };
 
         const closeLightbox = () => {
+            if (lightbox.hidden) return;
             lightbox.hidden = true;
             document.body.classList.remove('lightbox-open');
+            viewer.focus();
         };
 
         viewer.addEventListener('click', openLightbox);
-
-        closeTargets.forEach((target) => {
-            target.addEventListener('click', closeLightbox);
-        });
+        closeTargets.forEach((target) => target.addEventListener('click', closeLightbox));
 
         document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && !lightbox.hidden) {
-                closeLightbox();
+            if (lightbox.hidden) return;
+            if (event.key === 'Escape') closeLightbox();
+            // The close button is the only focusable control, so keep focus on it.
+            if (event.key === 'Tab' && closeButton) {
+                event.preventDefault();
+                closeButton.focus();
             }
         });
     }
 
+    /* ---------- Enquiry form ---------- */
     if (!enquiryForm || !submitButton || !feedback) return;
 
     const setFeedback = (message, tone) => {
         feedback.textContent = message;
         feedback.classList.remove('is-success', 'is-error');
-
-        if (tone) {
-            feedback.classList.add(tone);
-        }
+        if (tone) feedback.classList.add(tone);
     };
 
     enquiryForm.addEventListener('submit', async (event) => {
         event.preventDefault();
 
-        if (!ENQUIRY_ENDPOINT) {
-            setFeedback('The enquiry form is ready. Add your Google Apps Script web app URL in haugtun.js to start receiving submissions.', 'is-error');
+        if (!enquiryForm.checkValidity()) {
+            const firstInvalid = enquiryForm.querySelector(':invalid');
+            enquiryForm.classList.add('was-validated');
+            setFeedback('Please fill in the highlighted fields.', 'is-error');
+            if (firstInvalid) firstInvalid.focus();
             return;
         }
 
         const formData = new FormData(enquiryForm);
+
+        // Bots tend to fill every field; quietly pretend success.
+        if (formData.get('company_website')) {
+            enquiryForm.reset();
+            setFeedback('Your enquiry has been submitted successfully. I will get back to you soon.', 'is-success');
+            return;
+        }
+        formData.delete('company_website');
+
+        if (!navigator.onLine) {
+            setFeedback('You appear to be offline. Please check your connection or reach me on WhatsApp.', 'is-error');
+            return;
+        }
+
         formData.append('submitted_at', new Date().toISOString());
 
         submitButton.disabled = true;
@@ -116,6 +139,8 @@ document.addEventListener('DOMContentLoaded', () => {
         setFeedback('');
 
         try {
+            // Google Apps Script does not send CORS headers, so the response is opaque.
+            // A network failure still rejects, which is caught below.
             await fetch(ENQUIRY_ENDPOINT, {
                 method: 'POST',
                 mode: 'no-cors',
@@ -123,6 +148,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             enquiryForm.reset();
+            enquiryForm.classList.remove('was-validated');
             setFeedback('Your enquiry has been submitted successfully. I will get back to you soon.', 'is-success');
 
             if (typeof window.plausible === 'function') {
